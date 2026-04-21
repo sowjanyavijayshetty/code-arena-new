@@ -319,11 +319,26 @@ export default function ParticipantPage(){
 
   return(
     <div style={{height:"100vh",display:"flex",flexDirection:"column",background:"var(--bg0)"}}>
-      {/* Tab-switch warning banner */}
-      {tabWarning>0&&(
-        <div style={{background:"rgba(255,82,82,.15)",border:"1px solid rgba(255,82,82,.4)",padding:"8px 20px",display:"flex",alignItems:"center",justifyContent:"space-between",flexShrink:0}}>
-          <span style={{color:"var(--red)",fontSize:13,fontWeight:600}}>⚠ Tab switch detected ({tabWarning} time{tabWarning>1?"s":""}). This activity is being recorded.</span>
-          <button onClick={()=>setTabWarning(0)} style={{background:"none",border:"none",color:"var(--red)",cursor:"pointer",fontSize:16}}>✕</button>
+      {/* Tab-switch warning — permanent, cannot be dismissed */}
+      {tabWarning>0&&tabWarning<3&&(
+        <div style={{background:"rgba(255,82,82,.18)",borderBottom:"2px solid var(--red)",padding:"10px 20px",display:"flex",alignItems:"center",gap:10,flexShrink:0,userSelect:"none"}}>
+          <span style={{fontSize:16}}>🚨</span>
+          <span style={{color:"var(--red)",fontSize:13,fontWeight:700}}>
+            WARNING {tabWarning}/3 — Tab switch detected. {3-tabWarning} violation{3-tabWarning===1?"":"s"} remaining before your session is locked.
+          </span>
+        </div>
+      )}
+      {/* Hard lock after 3 violations */}
+      {tabWarning>=3&&(
+        <div style={{position:"fixed",inset:0,zIndex:9999,background:"rgba(4,4,14,.97)",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",userSelect:"none"}}>
+          <div style={{fontSize:72,marginBottom:20,filter:"drop-shadow(0 0 30px rgba(255,82,82,.7))"}}>🚫</div>
+          <h2 style={{fontFamily:"var(--display)",fontSize:26,fontWeight:900,color:"var(--red)",letterSpacing:2,marginBottom:12,textAlign:"center"}}>SESSION LOCKED</h2>
+          <p style={{color:"var(--t2)",fontSize:15,lineHeight:1.8,textAlign:"center",maxWidth:420,marginBottom:24}}>
+            You switched tabs <strong style={{color:"var(--red)"}}>3 times</strong>. Your session has been locked for attempted cheating. Please contact the organiser.
+          </p>
+          <div style={{background:"var(--bg2)",border:"1px solid rgba(255,82,82,.3)",borderRadius:"var(--r-md)",padding:"14px 28px"}}>
+            <p style={{fontSize:12,color:"var(--t3)",fontFamily:"var(--mono)"}}>Session: <span style={{color:"var(--t1)",fontWeight:700}}>{sessionId}</span></p>
+          </div>
         </div>
       )}
 
