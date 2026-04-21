@@ -69,8 +69,8 @@ function DashTab({data}){
   const {stats,sessions,questions}=data;
   return(
     <div>
-      <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:12,marginBottom:28}}>
-        {[["Total",stats.total,"var(--purple-l)"],["Solved",stats.solved,"var(--green)"],["Submitted",stats.submitted,"var(--amber)"],["Timed Out",stats.timedout,"var(--red)"],["Waiting",stats.waiting,"var(--t2)"]].map(([l,v,c])=>(
+      <div style={{display:"grid",gridTemplateColumns:"repeat(6,1fr)",gap:12,marginBottom:28}}>
+        {[["Total",stats.total,"var(--purple-l)"],["Solved",stats.solved,"var(--green)"],["Submitted",stats.submitted,"var(--amber)"],["Timed Out",stats.timedout,"var(--red)"],["Waiting",stats.waiting,"var(--t2)"],["Tab Switch ⚠",sessions.filter(s=>(s.tabSwitches||0)>0).length,"var(--amber)"]].map(([l,v,c])=>(
           <div key={l} style={{background:"var(--bg2)",border:"1px solid var(--border)",borderRadius:"var(--r-md)",padding:"16px 18px"}}>
             <p style={{fontSize:11,color:"var(--t3)",marginBottom:8,letterSpacing:1}}>{l.toUpperCase()}</p>
             <p style={{fontSize:32,fontWeight:700,color:c,fontFamily:"var(--mono)"}}>{v}</p>
@@ -103,11 +103,17 @@ function DashTab({data}){
 function SCard({s,onReset}){
   const col=s.timedOut?"var(--red)":s.submission?.allPassed?"var(--green)":s.status==="submitted"?"var(--amber)":s.loggedIn?"var(--cyan)":"var(--t3)";
   const lbl=s.timedOut?"TIMED OUT":s.submission?.allPassed?"SOLVED":s.status==="submitted"?"SUBMITTED":s.loggedIn?"ONLINE":"WAITING";
+  const tabs=s.tabSwitches||0;
   return(
     <div style={{background:"var(--bg3)",borderRadius:"var(--r-md)",padding:"12px 16px",border:`1px solid ${s.timedOut?"rgba(255,82,82,.2)":s.submission?.allPassed?"rgba(0,230,118,.2)":s.loggedIn?"rgba(0,229,255,.15)":"var(--border)"}`}}>
-      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:s.submission?8:0}}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:s.submission||tabs>0?8:0}}>
         <span style={{fontFamily:"var(--mono)",fontSize:15,fontWeight:700,color:s.loggedIn?"var(--cyan)":"var(--t1)"}}>{s.id}</span>
         <div style={{display:"flex",alignItems:"center",gap:6}}>
+          {tabs>0&&(
+            <span style={{fontSize:10,fontWeight:700,color:tabs>=3?"var(--red)":"var(--amber)",background:tabs>=3?"rgba(255,82,82,.12)":"rgba(255,171,64,.1)",border:`1px solid ${tabs>=3?"rgba(255,82,82,.3)":"rgba(255,171,64,.3)"}`,borderRadius:4,padding:"2px 7px",fontFamily:"var(--mono)",letterSpacing:0.5}}>
+              ⚠ {tabs} TAB SWITCH{tabs>1?"ES":""}
+            </span>
+          )}
           <span style={{width:6,height:6,borderRadius:"50%",background:col,display:"inline-block",boxShadow:`0 0 6px ${col}`}}/>
           <span style={{fontSize:10,fontWeight:700,color:col,letterSpacing:1}}>{lbl}</span>
         </div>

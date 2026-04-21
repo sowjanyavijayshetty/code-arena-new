@@ -80,6 +80,19 @@ router.get('/:id/poll', (req, res) => {
   res.json(sessionPayload(s));
 });
 
+/* ── POST /api/sessions/:id/tabswitch
+   Called by frontend whenever participant switches tab. Increments counter.  */
+router.post('/:id/tabswitch', (req, res) => {
+  const id  = req.params.id.toUpperCase();
+  const idx = store.sessions.findIndex(s => s.id === id);
+  if (idx < 0) return res.status(404).json({ error: 'Not found' });
+  store.sessions[idx] = {
+    ...store.sessions[idx],
+    tabSwitches: (store.sessions[idx].tabSwitches || 0) + 1,
+  };
+  res.json({ tabSwitches: store.sessions[idx].tabSwitches });
+});
+
 /* ── POST /api/sessions/:id/leave
    Called by navigator.sendBeacon when the participant closes the tab.
    Only resets if the session hasn't been submitted/timed out yet.          */
@@ -119,8 +132,8 @@ router.post('/pair', adminAuth, (req, res) => {
   const id1 = 'S' + String(n + 1).padStart(2, '0');
   const id2 = 'S' + String(n + 2).padStart(2, '0');
   const now = new Date().toISOString();
-  const s1  = { id: id1, pairedWith: id2, questionIndex: qIdx, status: 'waiting', loggedIn: false, loginTime: null, submission: null, timedOut: false, createdAt: now };
-  const s2  = { id: id2, pairedWith: id1, questionIndex: qIdx, status: 'waiting', loggedIn: false, loginTime: null, submission: null, timedOut: false, createdAt: now };
+  const s1  = { id: id1, pairedWith: id2, questionIndex: qIdx, status: 'waiting', loggedIn: false, loginTime: null, submission: null, timedOut: false, tabSwitches: 0, createdAt: now };
+  const s2  = { id: id2, pairedWith: id1, questionIndex: qIdx, status: 'waiting', loggedIn: false, loginTime: null, submission: null, timedOut: false, tabSwitches: 0, createdAt: now };
   store.sessions.push(s1, s2);
   res.status(201).json([s1, s2]);
 });
@@ -133,7 +146,7 @@ router.patch('/:id', adminAuth, (req, res) => {
   const s = store.sessions[idx];
 
   if (action === 'reset') {
-    store.sessions[idx] = { ...s, status: 'waiting', loggedIn: false, loginTime: null, submission: null, timedOut: false };
+    store.sessions[idx] = { ...s, status: 'waiting', loggedIn: false, loginTime: null, submission: null, timedOut: false, tabSwitches: 0 };
 
   } else if (action === 'timeout') {
     const pIdx = store.sessions.findIndex(x => x.id === s.pairedWith);

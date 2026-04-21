@@ -319,7 +319,7 @@ const store = {
 function mk(id, paired, qIdx) {
   return { id, pairedWith: paired, questionIndex: qIdx,
            status: 'waiting', loggedIn: false, loginTime: null,
-           submission: null, timedOut: false };
+           submission: null, timedOut: false, tabSwitches: 0 };
 }
 
 module.exports = store;

@@ -38,8 +38,8 @@ function useLeaveBeacon(sessionId, active) {
   }, [sessionId, active]);
 }
 
-/* Tab-switch detection anti-cheat */
-function useAntiCheat(active, onViolation) {
+/* Tab-switch detection anti-cheat — reports each switch to backend */
+function useAntiCheat(active, sessionId, onViolation) {
   const count = useRef(0);
   useEffect(() => {
     if (!active) return;
@@ -47,11 +47,15 @@ function useAntiCheat(active, onViolation) {
       if (document.hidden) {
         count.current += 1;
         onViolation(count.current);
+        /* Report to backend so admin can see it */
+        if (sessionId) {
+          api.post(`/sessions/${sessionId}/tabswitch`).catch(()=>{});
+        }
       }
     };
     document.addEventListener("visibilitychange", handler);
     return () => document.removeEventListener("visibilitychange", handler);
-  }, [active, onViolation]);
+  }, [active, sessionId, onViolation]);
 }
 
 /* ── Waiting screen ─────────────────────────────────────────────────────── */
@@ -187,7 +191,7 @@ export default function ParticipantPage(){
 
   /* Anti-cheat — active once both are in and competing */
   useAntiCheat(!!question && !submitResult?.allPassed && !session?.timedOut,
-    count => setTabWarning(count));
+    sessionId, count => setTabWarning(count));
 
   /* Poll for paired-session timeout while in editor */
   useEffect(()=>{
@@ -349,7 +353,6 @@ export default function ParticipantPage(){
           <div style={{width:1,height:20,background:"var(--border)"}}/>
           <span style={{fontFamily:"var(--mono)",fontSize:13,fontWeight:700,color:"var(--cyan)",background:"var(--cyan-d)",padding:"3px 12px",borderRadius:20,border:"1px solid rgba(0,229,255,.2)"}}>{sessionId}</span>
           <span style={{fontSize:14,fontWeight:600}}>{question?.title}</span>
-          <span className={`badge ${question?.difficulty==="Easy"?"green":question?.difficulty==="Hard"?"red":"amber"}`}>{question?.difficulty}</span>
         </div>
         <div style={{display:"flex",alignItems:"center",gap:16}}>
           <div style={{display:"flex",alignItems:"center",gap:10}}>
@@ -371,7 +374,6 @@ export default function ParticipantPage(){
         <div style={{borderRight:"1px solid var(--border)",overflowY:"auto",padding:20,background:"rgba(7,7,26,.7)"}}>
           <div style={{display:"inline-flex",gap:6,marginBottom:14}}>
             <span className="badge cyan">Q</span>
-            <span className={`badge ${question?.difficulty==="Easy"?"green":question?.difficulty==="Hard"?"red":"amber"}`}>{question?.difficulty}</span>
           </div>
           <h3 style={{fontSize:16,fontWeight:700,marginBottom:12}}>{question?.title}</h3>
           <p style={{fontSize:13,color:"var(--t2)",lineHeight:1.8,marginBottom:22}}>{question?.description}</p>
@@ -414,29 +416,89 @@ export default function ParticipantPage(){
             </button>
           </div>
           {results&&(
-            <div style={{flexShrink:0,background:"var(--bg1)",borderTop:"1px solid var(--border)",maxHeight:230,overflowY:"auto",padding:"14px 20px"}}>
+            <div style={{flexShrink:0,background:"var(--bg1)",borderTop:"1px solid var(--border)",maxHeight:260,overflowY:"auto",padding:"14px 20px"}}>
               <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10}}>
                 <p style={{fontSize:11,fontWeight:700,letterSpacing:1,color:"var(--t3)"}}>
-                  RESULTS — <span style={{color:results.every(r=>r.passed)?"var(--green)":"var(--amber)"}}>{results.filter(r=>r.passed).length}/{results.length} PASSED</span>
+                  RESULTS — <span style={{color:results.filter(r=>r.passed&&!r.isComplexityTest).length===results.filter(r=>!r.isComplexityTest).length?"var(--green)":"var(--amber)"}}>{results.filter(r=>r.passed&&!r.isComplexityTest).length}/{results.filter(r=>!r.isComplexityTest).length} PASSED</span>
                 </p>
                 {submitResult&&<span style={{fontSize:12,color:"var(--t3)",fontFamily:"var(--mono)"}}>Submitted: {submitResult.timestamp}</span>}
               </div>
-              {results.map((r,i)=>(
-                <div key={i} style={{background:r.passed?"rgba(0,230,118,.05)":"rgba(255,82,82,.05)",border:`1px solid ${r.passed?"rgba(0,230,118,.2)":"rgba(255,82,82,.2)"}`,borderRadius:"var(--r-sm)",padding:"10px 14px",marginBottom:6}}>
-                  <div style={{display:"flex",alignItems:"center",gap:8}}>
-                    <span style={{fontSize:11,fontWeight:700,color:r.passed?"var(--green)":"var(--red)",minWidth:40,fontFamily:"var(--mono)"}}>{r.passed?"✓ OK":"✗ FAIL"}</span>
-                    <span style={{fontSize:11,color:"var(--t3)"}}>Case {i+1}</span>
-                  </div>
-                  {!r.passed&&(
-                    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginTop:8}}>
-                      {[["Expected",r.expected,"var(--cyan)"],["Got",r.error||r.actual||"(no output)","var(--red)"]].map(([l,v,c])=>(
-                        <div key={l}><p style={{fontSize:10,color:"var(--t3)",marginBottom:3}}>{l}</p>
-                        <pre style={{fontSize:12,fontFamily:"var(--mono)",color:c,margin:0}}>{v}</pre></div>
-                      ))}
+              {(()=>{
+                /* Separate functional vs complexity test */
+                const funcResults = results.filter(r=>!r.isComplexityTest);
+                const complexityFail = results.find(r=>r.isComplexityTest && !r.passed);
+
+                /* Find index of first failing functional test */
+                const firstFail = funcResults.findIndex(r=>!r.passed);
+
+                if(firstFail===-1 && !complexityFail){
+                  /* All passed including complexity */
+                  return(
+                    <div style={{background:"rgba(0,230,118,.07)",border:"1px solid rgba(0,230,118,.25)",borderRadius:"var(--r-md)",padding:"14px 18px",textAlign:"center"}}>
+                      <span style={{fontSize:20,marginRight:8}}>✅</span>
+                      <span style={{color:"var(--green)",fontWeight:700,fontSize:14}}>All {funcResults.length} test cases passed!</span>
                     </div>
-                  )}
-                </div>
-              ))}
+                  );
+                }
+
+                if(firstFail===-1 && complexityFail){
+                  /* All functional tests passed but complexity check failed */
+                  return(
+                    <div>
+                      <div style={{background:"rgba(0,230,118,.05)",border:"1px solid rgba(0,230,118,.15)",borderRadius:"var(--r-sm)",padding:"8px 14px",marginBottom:10,display:"flex",alignItems:"center",gap:8}}>
+                        <span style={{color:"var(--green)",fontWeight:700,fontSize:12}}>✓ All {funcResults.length} test cases passed</span>
+                      </div>
+                      <div style={{background:"rgba(255,171,64,.07)",border:"1px solid rgba(255,171,64,.35)",borderRadius:"var(--r-md)",padding:"14px 16px"}}>
+                        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
+                          <span style={{fontSize:18}}>⏱</span>
+                          <span style={{fontSize:13,fontWeight:700,color:"var(--amber)"}}>TIME LIMIT EXCEEDED — Complexity Check Failed</span>
+                        </div>
+                        <p style={{fontSize:12,color:"var(--t2)",lineHeight:1.7,marginBottom:10}}>{complexityFail.error}</p>
+                        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+                          {[["Required",complexityFail.expected,"var(--cyan)"],["Result",complexityFail.actual,"var(--amber)"]].map(([l,v,c])=>(
+                            <div key={l}>
+                              <p style={{fontSize:10,color:"var(--t3)",marginBottom:3}}>{l}</p>
+                              <pre style={{fontSize:12,fontFamily:"var(--mono)",color:c,margin:0}}>{v}</pre>
+                            </div>
+                          ))}
+                        </div>
+                        <p style={{fontSize:11,color:"var(--t3)",marginTop:10,fontStyle:"italic"}}>Optimise your algorithm's time/space complexity and resubmit.</p>
+                      </div>
+                    </div>
+                  );
+                }
+
+                /* There are functional test failures — show first one only */
+                return(
+                  <div>
+                    {firstFail>0&&(
+                      <div style={{background:"rgba(0,230,118,.05)",border:"1px solid rgba(0,230,118,.15)",borderRadius:"var(--r-sm)",padding:"8px 14px",marginBottom:8,display:"flex",alignItems:"center",gap:8}}>
+                        <span style={{color:"var(--green)",fontWeight:700,fontSize:12}}>✓ {firstFail} test{firstFail>1?"s":""} passed</span>
+                      </div>
+                    )}
+                    <div style={{background:"rgba(255,82,82,.06)",border:"1px solid rgba(255,82,82,.25)",borderRadius:"var(--r-md)",padding:"12px 16px",marginBottom:8}}>
+                      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
+                        <span style={{fontSize:12,fontWeight:700,color:"var(--red)",fontFamily:"var(--mono)"}}>✗ FAIL</span>
+                        <span style={{fontSize:11,color:"var(--t3)"}}>Test case {firstFail+1} of {funcResults.length}</span>
+                        <span style={{fontSize:11,color:"var(--amber)",marginLeft:"auto"}}>Fix this to reveal next</span>
+                      </div>
+                      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+                        {[["Expected",funcResults[firstFail].expected,"var(--cyan)"],["Got",funcResults[firstFail].error||funcResults[firstFail].actual||"(no output)","var(--red)"]].map(([l,v,c])=>(
+                          <div key={l}>
+                            <p style={{fontSize:10,color:"var(--t3)",marginBottom:3}}>{l}</p>
+                            <pre style={{fontSize:12,fontFamily:"var(--mono)",color:c,margin:0,whiteSpace:"pre-wrap",wordBreak:"break-all"}}>{v}</pre>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    {funcResults.slice(firstFail+1).filter(r=>!r.passed).length>0&&(
+                      <p style={{fontSize:11,color:"var(--t3)",textAlign:"center",fontFamily:"var(--mono)"}}>
+                        + {funcResults.slice(firstFail+1).filter(r=>!r.passed).length} more failing — fix test {firstFail+1} first
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>
