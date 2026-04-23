@@ -73,58 +73,235 @@ const COMPLEXITY = {
   },
 };
 
-/* Wrap JS so readline() works with Judge0 stdin */
+const { spawnSync, execSync } = require('child_process');
+const fs   = require('fs');
+const path = require('path');
+const os   = require('os');
+
+/* Wrap JS so readline() works in Node.js */
 function wrapJS(code, input) {
   const lines = input.split('\n');
-  return `
-const _lines=${JSON.stringify(lines)};let _li=0;
+  return `const _lines=${JSON.stringify(lines)};let _li=0;
 function readline(){return _lines[_li++]||'';}
 ${code}`;
 }
 
-/* Run one test case via Judge0 or local Node — returns { ok, output, ms } */
-async function runCase(code, language, input, timeLimitMs) {
-  const judge0 = process.env.JUDGE0_URL;
-  const key    = process.env.JUDGE0_KEY;
+/* Check if a binary exists on PATH */
+function hasBin(bin) {
+  try { execSync(`which ${bin} 2>/dev/null`); return true; } catch { return false; }
+}
 
-  if (language === 'javascript' && !judge0) {
-    try {
-      const lines = (input || '').split('\n');
-      let li = 0;
-      const out = [];
-      const start = Date.now();
-      const fn = new Function('readline','console', wrapJS(code, input));
-      fn(() => lines[li++] || '', { log: (...a) => out.push(a.map(String).join(' ')) });
-      const ms = Date.now() - start;
-      return { ok: true, output: out.join('\n'), ms };
-    } catch(e) { return { ok: false, output: e.message, ms: 0 }; }
-  }
+/* Try a single Judge0-compatible endpoint */
+async function tryJudge0(url, key, code, language, input, timeoutSec) {
+  const finalCode = language === 'javascript' ? wrapJS(code, input) : code;
+  const r = await axios.post(
+    `${url}/submissions?base64_encoded=false&wait=true`,
+    {
+      source_code: finalCode,
+      language_id: LANG_IDS[language],
+      stdin: input,
+      cpu_time_limit: timeoutSec,
+      wall_time_limit: timeoutSec + 1,
+    },
+    {
+      headers: { 'Content-Type': 'application/json', ...(key ? { 'X-RapidAPI-Key': key } : {}) },
+      timeout: 20000,
+    }
+  );
+  const d  = r.data;
+  const ms = Math.round((d.time || 0) * 1000);
+  if (d.status?.id === 5)
+    return { ok: false, output: `Time Limit Exceeded (>${timeoutSec}s)`, ms: (timeoutSec * 1000) + 1 };
+  if (d.status?.id === 3)
+    return { ok: true, output: (d.stdout || '').trim(), ms };
+  return { ok: false, output: (d.compile_output || d.stderr || `Runtime error: ${d.status?.description}`).trim(), ms: 0 };
+}
 
-  if (!judge0)
-    return { ok: false, output: `${language} requires Judge0. Set JUDGE0_URL env var.`, ms: 0 };
+
+/* Piston API language names */
+const PISTON_LANGS = {
+  javascript: { language: 'javascript', version: '18.15.0' },
+  python:     { language: 'python',     version: '3.10.0'  },
+  java:       { language: 'java',       version: '15.0.2'  },
+  c:          { language: 'c',          version: '10.2.0'  },
+  cpp:        { language: 'c++',        version: '10.2.0'  },
+  csharp:     { language: 'csharp',     version: '6.12.0'  },
+};
+
+/* Try Piston API — no key needed, completely free */
+async function tryPiston(code, language, input, timeoutSec) {
+  const lang = PISTON_LANGS[language];
+  if (!lang) throw new Error(`Piston: unsupported language ${language}`);
 
   const finalCode = language === 'javascript' ? wrapJS(code, input) : code;
-  const cpuLimit  = timeLimitMs ? timeLimitMs / 1000 : 5;
+
+  const r = await axios.post(
+    'https://emkc.org/api/v2/piston/execute',
+    {
+      language: lang.language,
+      version:  lang.version,
+      files: [{ content: finalCode }],
+      stdin: input,
+      run_timeout: timeoutSec * 1000,
+    },
+    { timeout: 30000 }
+  );
+
+  const run = r.data.run;
+  if (!run) throw new Error('Piston: no run result in response');
+
+  // exit code non-zero = runtime error
+  if (run.code !== 0) {
+    return { ok: false, output: (run.stderr || run.output || 'Runtime error').trim(), ms: 0 };
+  }
+  return { ok: true, output: (run.stdout || run.output || '').trim(), ms: 0 };
+}
+/* Run one test case — tries each Judge0 API in order, then falls back to local */
+async function runCase(code, language, input, timeLimitMs) {
+  const timeoutSec = timeLimitMs ? timeLimitMs / 1000 : 5;
+
+  /* ── Build list of Judge0 APIs to try (primary + up to 3 backups) ── */
+  const apis = [];
+  if (process.env.JUDGE0_URL)  apis.push({ url: process.env.JUDGE0_URL,  key: process.env.JUDGE0_KEY  });
+  if (process.env.JUDGE0_URL2) apis.push({ url: process.env.JUDGE0_URL2, key: process.env.JUDGE0_KEY2 });
+  if (process.env.JUDGE0_URL3) apis.push({ url: process.env.JUDGE0_URL3, key: process.env.JUDGE0_KEY3 });
+
+  for (const api of apis) {
+    try {
+      const result = await tryJudge0(api.url, api.key, code, language, input, timeoutSec);
+      return result;
+    } catch (e) {
+      console.warn(`[judge0] ${api.url} failed (${e.message}) — trying next...`);
+    }
+  }
+
+  if (apis.length > 0) {
+    console.warn('[judge0] All APIs exhausted — trying Piston...');
+  }
+
+  /* ── Piston API fallback (free, no key needed) ────────────── */
   try {
-    const r = await axios.post(
-      `${judge0}/submissions?base64_encoded=false&wait=true`,
-      {
-        source_code: finalCode,
-        language_id: LANG_IDS[language],
-        stdin: input,
-        cpu_time_limit: cpuLimit,
-        wall_time_limit: cpuLimit + 1,
-      },
-      { headers: { 'Content-Type':'application/json', ...(key ? {'X-RapidAPI-Key': key} : {}) }, timeout: 20000 }
-    );
-    const d  = r.data;
-    const ms = Math.round((d.time || 0) * 1000);
-    /* Status 5 = TLE */
-    if (d.status?.id === 5)
-      return { ok: false, output: `Time Limit Exceeded (>${cpuLimit}s)`, ms: timeLimitMs + 1 };
-    if (d.status?.id === 3) return { ok: true, output: (d.stdout||'').trim(), ms };
-    return { ok: false, output: (d.compile_output||d.stderr||`Runtime error: ${d.status?.description}`).trim(), ms: 0 };
-  } catch(e) { return { ok: false, output: `Execution error: ${e.message}`, ms: 0 }; }
+    const result = await tryPiston(code, language, input, timeoutSec);
+    console.log('[piston] Success');
+    return result;
+  } catch (e) {
+    console.warn(`[piston] Failed (${e.message}) — falling back to local execution`);
+  }
+
+  /* ── Local execution fallback ─────────────────────────────── */
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arena-'));
+  const start  = Date.now();
+
+  try {
+
+    /* JavaScript — run in-process, no compiler needed */
+    if (language === 'javascript') {
+      try {
+        const lines = (input || '').split('\n'); let li = 0;
+        const out = [];
+        const fn = new Function('readline', 'console', wrapJS(code, input));
+        fn(() => lines[li++] || '', { log: (...a) => out.push(a.map(String).join(' ')) });
+        return { ok: true, output: out.join('\n'), ms: Date.now() - start };
+      } catch(e) { return { ok: false, output: e.message, ms: 0 }; }
+    }
+
+    /* Python */
+    if (language === 'python') {
+      const bin = hasBin('python3') ? 'python3' : hasBin('python') ? 'python' : null;
+      if (!bin) return { ok: false, output: 'Python not found on this server. Ask the organiser to install python3.', ms: 0 };
+      const file = path.join(tmpDir, 'sol.py');
+      fs.writeFileSync(file, code);
+      const r = spawnSync(bin, [file], { input, timeout: (timeoutSec + 2) * 1000, encoding: 'utf8', cwd: tmpDir });
+      if (r.status === null) return { ok: false, output: 'Time Limit Exceeded', ms: (timeLimitMs || 5000) + 1 };
+      if (r.status !== 0)   return { ok: false, output: (r.stderr || 'Runtime error').trim(), ms: 0 };
+      return { ok: true, output: (r.stdout || '').trim(), ms: Date.now() - start };
+    }
+
+    /* Java */
+    if (language === 'java') {
+      if (!hasBin('javac') || !hasBin('java'))
+        return { ok: false, output: 'Java (javac/java) not found on this server. Ask the organiser to install JDK.', ms: 0 };
+      const file = path.join(tmpDir, 'Main.java');
+      fs.writeFileSync(file, code);
+      const compile = spawnSync('javac', [file], { encoding: 'utf8', timeout: 20000, cwd: tmpDir });
+      if (compile.status !== 0) return { ok: false, output: (compile.stderr || 'Compilation error').trim(), ms: 0 };
+      const r = spawnSync('java', ['-cp', tmpDir, 'Main'], { input, timeout: (timeoutSec + 2) * 1000, encoding: 'utf8', cwd: tmpDir });
+      if (r.status === null) return { ok: false, output: 'Time Limit Exceeded', ms: (timeLimitMs || 5000) + 1 };
+      if (r.status !== 0)   return { ok: false, output: (r.stderr || 'Runtime error').trim(), ms: 0 };
+      return { ok: true, output: (r.stdout || '').trim(), ms: Date.now() - start };
+    }
+
+    /* C */
+    if (language === 'c') {
+      if (!hasBin('gcc'))
+        return { ok: false, output: 'GCC not found on this server. Ask the organiser to install gcc.', ms: 0 };
+      const file = path.join(tmpDir, 'sol.c');
+      const exe  = path.join(tmpDir, 'sol');
+      fs.writeFileSync(file, code);
+      const compile = spawnSync('gcc', [file, '-o', exe, '-lm', '-O2'], { encoding: 'utf8', timeout: 20000 });
+      if (compile.status !== 0) return { ok: false, output: (compile.stderr || 'Compilation error').trim(), ms: 0 };
+      const r = spawnSync(exe, [], { input, timeout: (timeoutSec + 2) * 1000, encoding: 'utf8' });
+      if (r.status === null) return { ok: false, output: 'Time Limit Exceeded', ms: (timeLimitMs || 5000) + 1 };
+      if (r.status !== 0)   return { ok: false, output: (r.stderr || 'Runtime error').trim(), ms: 0 };
+      return { ok: true, output: (r.stdout || '').trim(), ms: Date.now() - start };
+    }
+
+    /* C++ */
+    if (language === 'cpp') {
+      if (!hasBin('g++'))
+        return { ok: false, output: 'G++ not found on this server. Ask the organiser to install g++.', ms: 0 };
+      const file = path.join(tmpDir, 'sol.cpp');
+      const exe  = path.join(tmpDir, 'sol');
+      fs.writeFileSync(file, code);
+      const compile = spawnSync('g++', [file, '-o', exe, '-lm', '-O2', '-std=c++17'], { encoding: 'utf8', timeout: 20000 });
+      if (compile.status !== 0) return { ok: false, output: (compile.stderr || 'Compilation error').trim(), ms: 0 };
+      const r = spawnSync(exe, [], { input, timeout: (timeoutSec + 2) * 1000, encoding: 'utf8' });
+      if (r.status === null) return { ok: false, output: 'Time Limit Exceeded', ms: (timeLimitMs || 5000) + 1 };
+      if (r.status !== 0)   return { ok: false, output: (r.stderr || 'Runtime error').trim(), ms: 0 };
+      return { ok: true, output: (r.stdout || '').trim(), ms: Date.now() - start };
+    }
+
+    /* C# */
+    if (language === 'csharp') {
+      const dotnet = hasBin('dotnet');
+      const mcs    = hasBin('mcs');
+      const mono   = hasBin('mono');
+      if (!dotnet && !(mcs && mono))
+        return { ok: false, output: 'C# runtime not found. Ask the organiser to install dotnet or mono.', ms: 0 };
+
+      if (mcs && mono) {
+        /* Mono path — faster for small programs */
+        const file = path.join(tmpDir, 'sol.cs');
+        const exe  = path.join(tmpDir, 'sol.exe');
+        fs.writeFileSync(file, code);
+        const compile = spawnSync('mcs', ['-out:' + exe, file], { encoding: 'utf8', timeout: 20000 });
+        if (compile.status !== 0) return { ok: false, output: (compile.stderr || 'Compilation error').trim(), ms: 0 };
+        const r = spawnSync('mono', [exe], { input, timeout: (timeoutSec + 2) * 1000, encoding: 'utf8' });
+        if (r.status === null) return { ok: false, output: 'Time Limit Exceeded', ms: (timeLimitMs || 5000) + 1 };
+        if (r.status !== 0)   return { ok: false, output: (r.stderr || 'Runtime error').trim(), ms: 0 };
+        return { ok: true, output: (r.stdout || '').trim(), ms: Date.now() - start };
+      }
+
+      /* dotnet path */
+      const projDir = tmpDir;
+      fs.writeFileSync(path.join(projDir, 'Program.cs'), code);
+      fs.writeFileSync(path.join(projDir, 'app.csproj'),
+        `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`);
+      const build = spawnSync('dotnet', ['build', '-o', path.join(projDir, 'out'), '--nologo', '-v', 'q'],
+        { encoding: 'utf8', timeout: 40000, cwd: projDir });
+      if (build.status !== 0) return { ok: false, output: (build.stderr || build.stdout || 'Build error').trim(), ms: 0 };
+      const r = spawnSync('dotnet', [path.join(projDir, 'out', 'app.dll')],
+        { input, timeout: (timeoutSec + 2) * 1000, encoding: 'utf8', cwd: projDir });
+      if (r.status === null) return { ok: false, output: 'Time Limit Exceeded', ms: (timeLimitMs || 5000) + 1 };
+      if (r.status !== 0)   return { ok: false, output: (r.stderr || 'Runtime error').trim(), ms: 0 };
+      return { ok: true, output: (r.stdout || '').trim(), ms: Date.now() - start };
+    }
+
+    return { ok: false, output: `Unsupported language: ${language}`, ms: 0 };
+
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
 }
 
 /* POST /api/submit/:sessionId */

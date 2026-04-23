@@ -7,15 +7,20 @@ import {javascript} from "@codemirror/lang-javascript";
 import {python} from "@codemirror/lang-python";
 import {java} from "@codemirror/lang-java";
 import {cpp} from "@codemirror/lang-cpp";
+import {indentUnit} from "@codemirror/language";
+import {EditorState} from "@codemirror/state";
 import api from "../utils/api";
 
+const indent4 = indentUnit.of("    ");  // 4-space indent
+const indent2 = indentUnit.of("  ");    // 2-space indent for JS
+
 const LANGS = {
-  javascript: { label:"JavaScript (Node.js)", ext:[javascript()] },
-  python:     { label:"Python 3",             ext:[python()]      },
-  java:       { label:"Java",                 ext:[java()]        },
-  c:          { label:"C",                    ext:[cpp()]         },
-  cpp:        { label:"C++",                  ext:[cpp()]         },
-  csharp:     { label:"C#",                   ext:[]              },
+  javascript: { label:"JavaScript (Node.js)", ext:[javascript(), indent2] },
+  python:     { label:"Python 3",             ext:[python(),     indent4] },
+  java:       { label:"Java",                 ext:[java(),       indent4] },
+  c:          { label:"C",                    ext:[cpp(),        indent4] },
+  cpp:        { label:"C++",                  ext:[cpp(),        indent4] },
+  csharp:     { label:"C#",                   ext:[indent4]               },
 };
 
 const BASE = process.env.REACT_APP_API_URL || "";
@@ -407,7 +412,15 @@ export default function ParticipantPage(){
           <div style={{flex:1,overflow:"hidden"}}>
             <CodeMirror value={code} onChange={setCode} extensions={LANGS[lang]?.ext||[]} theme={oneDark}
               style={{height:"100%",fontSize:13}}
-              basicSetup={{lineNumbers:true,foldGutter:true,autocompletion:true}}/>
+              basicSetup={{
+                lineNumbers:true,
+                foldGutter:true,
+                autocompletion:true,
+                indentOnInput:true,
+                tabSize:4,
+                closeBrackets:true,
+                bracketMatching:true,
+              }}/>
           </div>
           <div style={{flexShrink:0,background:"rgba(7,7,26,.95)",borderTop:"1px solid var(--border)",padding:"10px 20px",display:"flex",alignItems:"center",justifyContent:"space-between",backdropFilter:"blur(8px)"}}>
             <button className="btn" onClick={runCode} disabled={running||submitting}>{running?"⏳ Running...":"▶ Run Code"}</button>
@@ -481,6 +494,11 @@ export default function ParticipantPage(){
                         <span style={{fontSize:12,fontWeight:700,color:"var(--red)",fontFamily:"var(--mono)"}}>✗ FAIL</span>
                         <span style={{fontSize:11,color:"var(--t3)"}}>Test case {firstFail+1} of {funcResults.length}</span>
                         <span style={{fontSize:11,color:"var(--amber)",marginLeft:"auto"}}>Fix this to reveal next</span>
+                      </div>
+                      {/* Input row — full width */}
+                      <div style={{marginBottom:8}}>
+                        <p style={{fontSize:10,color:"var(--t3)",marginBottom:3}}>Input</p>
+                        <pre style={{fontSize:12,fontFamily:"var(--mono)",color:"var(--t2)",margin:0,whiteSpace:"pre-wrap",wordBreak:"break-all",background:"var(--bg3)",padding:"6px 10px",borderRadius:"var(--r-sm)",border:"1px solid var(--border)"}}>{funcResults[firstFail].input}</pre>
                       </div>
                       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
                         {[["Expected",funcResults[firstFail].expected,"var(--cyan)"],["Got",funcResults[firstFail].error||funcResults[firstFail].actual||"(no output)","var(--red)"]].map(([l,v,c])=>(
